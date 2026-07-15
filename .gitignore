@@ -1,0 +1,18 @@
+# ── Sekrè — pa janm push ──
+.env
+
+# ── Done itilizatè yo (imaj, dokiman prive, elatriye) ──
+# Sa yo se kontni ki jenere pandan sit la ap kouri, yo pa dwe nan Git.
+uploads/*
+!uploads/.gitkeep
+!uploads/payments/
+
+# ── OS / editè ──
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# ── Log / cache ──
+*.log
+/tmp/

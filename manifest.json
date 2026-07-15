@@ -1,0 +1,20 @@
+{
+  "name": "HorizonStore",
+  "short_name": "HorizonStore",
+  "description": "Platfòm e-commerce #1 Ayiti",
+  "start_url": "/horizonstore/index.php",
+  "display": "standalone",
+  "background_color": "#0d1520",
+  "theme_color": "#c9a84c",
+  "orientation": "portrait-primary",
+  "lang": "ht",
+  "icons": [
+    {"src": "/horizonstore/assets/img/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable any"},
+    {"src": "/horizonstore/assets/img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable any"}
+  ],
+  "shortcuts": [
+    {"name": "Pwodui", "url": "/horizonstore/frontend/pages/products.php", "icons": [{"src": "/horizonstore/assets/img/icon-192.png","sizes":"192x192"}]},
+    {"name": "Kòmand Mwen", "url": "/horizonstore/customer/frontend/pages/orders.php", "icons": [{"src": "/horizonstore/assets/img/icon-192.png","sizes":"192x192"}]}
+  ],
+  "categories": ["shopping", "lifestyle"]
+}

@@ -1,0 +1,323 @@
+<?php
+require_once __DIR__ . '/../../../backend/helpers/functions.php';
+require_once __DIR__ . '/../../../config/payment_methods.php';
+requireLogin();
+$db   = getDB();
+$user = currentUser();
+
+// Jwenn seller a
+$seller = $db->prepare("SELECT * FROM sellers WHERE user_id=?");
+$seller->execute([$user['id']]);
+$seller = $seller->fetch();
+if (!$seller) { header("Location: " . SITE_URL . "/seller/frontend/pages/application.php"); exit; }
+
+$pageTitle = 'Pòtfèy — ' . htmlspecialchars($seller['store_name']);
+
+// ── Actions ─────────────────────────────────────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = $_POST['action'] ?? '';
+
+    // Efase metòd peman
+    if ($action === 'delete_payment_method') {
+        $pmId = $_POST['pm_id'] ?? '';
+        if ($pmId) {
+            $db->prepare("UPDATE wallet_payment_methods SET is_active=0 WHERE id=? AND user_id=?")
+               ->execute([$pmId, $user['id']]);
+            setFlash('success', '🗑️ Metòd peman efase.');
+        }
+        header("Location: wallet.php"); exit;
+    }
+
+    // Ajoute metòd peman
+    if ($action === 'add_payment_method') {
+        $type    = $_POST['type'] ?? '';
+        $label   = trim($_POST['label'] ?? '');
+        $account = trim($_POST['account_number'] ?? '');
+        $curr    = $_POST['currency'] ?? 'HTG';
+        $allowed = getActiveSellerPaymentTypes();
+        if ($type && $label && $account && in_array($type, $allowed)) {
+            try {
+                $db->prepare("INSERT INTO wallet_payment_methods (id,user_id,type,label,account_number,currency) VALUES (?,?,?,?,?,?)")
+                   ->execute([uuid(), $user['id'], $type, $label, $account, $curr]);
+                setFlash('success', '✅ Metòd peman ajoute!');
+            } catch (\Exception $e) {
+                setFlash('error', 'Erè: ' . $e->getMessage());
+            }
+        }
+        header("Location: wallet.php"); exit;
+    }
+
+    // Fè demann retrait
+    if ($action === 'request_withdrawal') {
+        $amount   = (float)($_POST['amount'] ?? 0);
+        $pmId     = $_POST['payment_method_id'] ?? '';
+        $currency = $_POST['currency'] ?? 'HTG';
+
+        // Verifye balans
+        $wallet = $db->prepare("SELECT * FROM wallets WHERE user_id=?");
+        $wallet->execute([$user['id']]);
+        $wallet = $wallet->fetch();
+        $balance = $currency === 'USD' ? ($wallet['balance_usd'] ?? 0) : ($wallet['balance_htg'] ?? 0);
+
+        if ($amount <= 0) {
+            setFlash('error', 'Montant dwe pozitif.');
+        } elseif ($amount > $balance) {
+            setFlash('error', 'Balans ensifizan. Ou gen ' . number_format($balance, 2) . ' ' . $currency);
+        } elseif (!$pmId) {
+            setFlash('error', 'Chwazi yon metòd peman.');
+        } else {
+            $fee = round($amount * 0.03, 2);
+            $net = $amount - $fee;
+            try {
+                $wid = uuid();
+                $db->prepare("INSERT INTO withdrawal_requests (id,seller_id,amount,currency,fee,net_amount,payment_method_id,status) VALUES (?,?,?,?,?,?,?,'PENDING')")
+                   ->execute([$wid, $seller['id'], $amount, $currency, $fee, $net, $pmId]);
+                $col = $currency === 'USD' ? 'balance_usd' : 'balance_htg';
+                $db->prepare("UPDATE wallets SET {$col}={$col}-? WHERE user_id=?")->execute([$amount, $user['id']]);
+                setFlash('success', "✅ Demann retrait voye! Net: " . number_format($net, 2) . " {$currency} (frè 3%: " . number_format($fee, 2) . ")");
+            } catch (\Exception $e) {
+                setFlash('error', 'Erè: ' . $e->getMessage());
+            }
+        }
+        header("Location: wallet.php"); exit;
+    }
+}
+
+// ── Chaje done ───────────────────────────────────────────────
+$db->prepare("INSERT IGNORE INTO wallets (id,user_id) VALUES (?,?)")->execute([uuid(), $user['id']]);
+
+$wallet = $db->prepare("SELECT * FROM wallets WHERE user_id=?");
+$wallet->execute([$user['id']]);
+$wallet = $wallet->fetch();
+
+$payMethods = $db->prepare("SELECT * FROM wallet_payment_methods WHERE user_id=? AND is_active=1 ORDER BY created_at DESC");
+$payMethods->execute([$user['id']]);
+$payMethods = $payMethods->fetchAll();
+
+$transactions = $db->prepare("SELECT wt.*, wpm.label as pm_label FROM wallet_transactions wt LEFT JOIN wallet_payment_methods wpm ON wpm.id=wt.payment_method_id WHERE wt.user_id=? ORDER BY wt.created_at DESC LIMIT 50");
+$transactions->execute([$user['id']]);
+$transactions = $transactions->fetchAll();
+
+$withdrawals = $db->prepare("SELECT wr.*, wpm.label as pm_label, wpm.type as pm_type FROM withdrawal_requests wr LEFT JOIN wallet_payment_methods wpm ON wpm.id=wr.payment_method_id WHERE wr.seller_id=? ORDER BY wr.created_at DESC LIMIT 20");
+$withdrawals->execute([$seller['id']]);
+$withdrawals = $withdrawals->fetchAll();
+
+include __DIR__ . '/../../../frontend/components/header.php';
+
+$statusColors = ['PENDING'=>'badge-warning','APPROVED'=>'badge-info','PROCESSING'=>'badge-info','COMPLETED'=>'badge-success','REJECTED'=>'badge-danger'];
+?>
+
+<div style="display:flex;gap:0;min-height:80vh">
+  <!-- Sidebar -->
+  <div class="seller-sidebar">
+    <div style="padding:16px 0 8px;text-align:center;border-bottom:1px solid rgba(255,255,255,.08);margin-bottom:8px">
+      <div style="font-size:1.3rem;font-weight:800;color:#fff"><?= htmlspecialchars($seller['store_name']) ?></div>
+      <div style="font-size:.75rem;color:#94a3b8">Vandè</div>
+    </div>
+    <a href="dashboard.php"><i class="fas fa-chart-line"></i> <span>Dashboard</span></a>
+    <a href="dashboard.php?tab=products"><i class="fas fa-box"></i> <span>Pwodui</span></a>
+    <a href="dashboard.php?tab=orders"><i class="fas fa-shopping-bag"></i> <span>Lòd</span></a>
+    <a href="wallet.php" class="active"><i class="fas fa-wallet"></i> <span>Pòtfèy</span></a>
+    <a href="messages.php"><i class="fas fa-comments"></i> <span>Mesaj</span></a>
+  </div>
+
+  <!-- Main -->
+  <div style="flex:1;padding:28px;background:var(--light);overflow-x:hidden">
+
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;flex-wrap:wrap;gap:12px">
+      <h1 style="font-size:1.5rem;font-weight:800">💰 Pòtfèy mwen</h1>
+      <a href="dashboard.php" class="btn btn-outline btn-sm"><i class="fas fa-arrow-left"></i> Dashboard</a>
+    </div>
+
+    <?php if ($flash = getFlash()): ?>
+    <div class="flash-<?= $flash['type'] ?>" style="margin-bottom:16px;padding:12px 16px;border-radius:8px;border-left:4px solid <?= $flash['type']==='success'?'var(--success)':'var(--danger)' ?>;background:<?= $flash['type']==='success'?'#dcfce7':'#fee2e2' ?>;color:<?= $flash['type']==='success'?'#166534':'#991b1b' ?>">
+      <?= htmlspecialchars($flash['msg']) ?>
+    </div>
+    <?php endif; ?>
+
+    <!-- Balans -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px">
+      <div class="stat-card" style="background:linear-gradient(135deg,#1e3a5f,#2563eb);color:#fff;border-radius:16px;padding:24px">
+        <div style="font-size:.85rem;opacity:.8;margin-bottom:8px">💵 Balans Goud (HTG)</div>
+        <div style="font-size:2.2rem;font-weight:800"><?= number_format($wallet['balance_htg'] ?? 0, 2) ?> <span style="font-size:1rem;opacity:.7">HTG</span></div>
+        <div style="font-size:.75rem;opacity:.6;margin-top:4px">Disponib pou retrait</div>
+      </div>
+      <div class="stat-card" style="background:linear-gradient(135deg,#065f46,#16a34a);color:#fff;border-radius:16px;padding:24px">
+        <div style="font-size:.85rem;opacity:.8;margin-bottom:8px">💰 Balans Dola (USD)</div>
+        <div style="font-size:2.2rem;font-weight:800"><?= number_format($wallet['balance_usd'] ?? 0, 2) ?> <span style="font-size:1rem;opacity:.7">USD</span></div>
+        <div style="font-size:.75rem;opacity:.6;margin-top:4px">Disponib pou retrait</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start">
+
+      <!-- ── Fè Demann Retrait ── -->
+      <div class="table-card" style="padding:20px;border-radius:14px">
+        <h3 style="font-size:1rem;font-weight:700;margin-bottom:16px">📤 Demann Retrait</h3>
+        <form method="POST">
+          <input type="hidden" name="action" value="request_withdrawal">
+          <div class="form-group">
+            <label class="form-label">Deviz</label>
+            <select name="currency" class="form-control">
+              <option value="HTG">HTG — Goud</option>
+              <option value="USD">USD — Dola</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Montant</label>
+            <input type="number" name="amount" class="form-control" step="0.01" min="100" placeholder="Ex: 5000" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Voye nan</label>
+            <?php if ($payMethods): ?>
+            <select name="payment_method_id" class="form-control" required>
+              <option value="">-- Chwazi metòd --</option>
+              <?php foreach ($payMethods as $pm): ?>
+              <option value="<?= $pm['id'] ?>"><?= getSellerPaymentIcon($pm['type']) . ' ' . htmlspecialchars($pm['label']) . ' — ' . htmlspecialchars($pm['account_number']) ?></option>
+              <?php endforeach; ?>
+            </select>
+            <?php else: ?>
+            <div style="background:#fef3c7;padding:10px;border-radius:8px;font-size:.85rem;color:#92400e">⚠️ Ajoute yon metòd peman anvan.</div>
+            <?php endif; ?>
+          </div>
+          <div style="background:var(--light);border-radius:8px;padding:10px;font-size:.8rem;color:var(--gray);margin-bottom:12px">
+            <i class="fas fa-info-circle"></i> Frè retrait: <strong>3%</strong> — Ou ap resevwa <strong>97%</strong> montant ou mande a. Retrait trete nan <strong>30 minit</strong>.
+          </div>
+          <button type="submit" class="btn btn-primary btn-full">📤 Voye Demann</button>
+        </form>
+      </div>
+
+      <!-- ── Ajoute Metòd Peman ── -->
+      <div class="table-card" style="padding:20px;border-radius:14px">
+        <h3 style="font-size:1rem;font-weight:700;margin-bottom:16px">➕ Ajoute Metòd Peman</h3>
+        <form method="POST">
+          <input type="hidden" name="action" value="add_payment_method">
+          <div class="form-group">
+            <label class="form-label">Tip</label>
+            <select name="type" id="pm_type" class="form-control" required onchange="syncCurrency(this)">
+              <option value="">-- Chwazi --</option>
+              <optgroup label="💵 HTG — Goud">
+                <?php foreach (SELLER_PAYMENT_TYPES as $key => $t): ?>
+                  <?php if ($t['currency'] === 'HTG' && $t['active']): ?>
+                  <option value="<?= $key ?>" data-currency="HTG"><?= $t['label'] ?></option>
+                  <?php endif; ?>
+                <?php endforeach; ?>
+              </optgroup>
+              <optgroup label="💰 USD — Dola">
+                <?php foreach (SELLER_PAYMENT_TYPES as $key => $t): ?>
+                  <?php if ($t['currency'] === 'USD' && $t['active']): ?>
+                  <option value="<?= $key ?>" data-currency="USD"><?= $t['label'] ?></option>
+                  <?php endif; ?>
+                <?php endforeach; ?>
+              </optgroup>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Non Label (Egz: MonCash Brenevil)</label>
+            <input type="text" name="label" class="form-control" placeholder="Egz: MonCash mwen" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Nimewo / Kont</label>
+            <input type="text" name="account_number" class="form-control" placeholder="Egz: 509-3010-294" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Deviz <span id="currency_badge" style="font-size:.75rem;font-weight:700;padding:2px 8px;border-radius:20px;background:rgba(201,168,76,.15);color:var(--gold);margin-left:6px"></span></label>
+            <select name="currency" id="pm_currency" class="form-control">
+              <option value="HTG">HTG — Goud</option>
+              <option value="USD">USD — Dola</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary btn-full">✅ Ajoute</button>
+        </form>
+        <script>
+        function syncCurrency(sel) {
+          var opt = sel.options[sel.selectedIndex];
+          var curr = opt.getAttribute('data-currency') || '';
+          var currSel = document.getElementById('pm_currency');
+          var badge   = document.getElementById('currency_badge');
+          if (curr) {
+            currSel.value = curr;
+            badge.textContent = curr === 'HTG' ? '💵 HTG' : '💰 USD';
+          } else {
+            badge.textContent = '';
+          }
+        }
+        </script>
+
+        <!-- Metòd existant -->
+        <?php if ($payMethods): ?>
+        <div style="margin-top:16px;border-top:1px solid var(--border);padding-top:12px">
+          <div style="font-size:.82rem;font-weight:700;color:var(--gray);margin-bottom:8px">Metòd ou yo:</div>
+          <?php foreach ($payMethods as $pm): ?>
+          <div style="display:flex;align-items:center;gap:10px;padding:8px;background:var(--light);border-radius:8px;margin-bottom:6px;font-size:.82rem">
+            <span style="font-size:1.1rem"><?= getSellerPaymentIcon($pm['type']) ?></span>
+            <div style="flex:1">
+              <div style="font-weight:600"><?= htmlspecialchars($pm['label']) ?></div>
+              <div style="color:var(--gray)"><?= htmlspecialchars($pm['account_number']) ?> · <?= $pm['currency'] ?></div>
+            </div>
+            <form method="POST" style="margin:0" onsubmit="return confirm('Efase metòd sa a?')">
+              <input type="hidden" name="action" value="delete_payment_method">
+              <input type="hidden" name="pm_id" value="<?= $pm['id'] ?>">
+              <button type="submit" style="background:rgba(224,82,82,.15);border:1px solid var(--danger);color:var(--danger);border-radius:6px;padding:3px 8px;font-size:.75rem;cursor:pointer">🗑️</button>
+            </form>
+          </div>
+          <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
+      </div>
+    </div>
+
+    <!-- ── Istorik Retrait ── -->
+    <?php if ($withdrawals): ?>
+    <div class="table-card" style="margin-top:20px;border-radius:14px">
+      <div class="table-header">
+        <h3>📋 Istorik Retrait</h3>
+      </div>
+      <table>
+        <thead><tr>
+          <th>Dat</th><th>Montant</th><th>Frè 3%</th><th>Net</th><th>Metòd</th><th>Estati</th><th>Nòt Admin</th>
+        </tr></thead>
+        <tbody>
+          <?php foreach ($withdrawals as $w): ?>
+          <tr>
+            <td><?= date('d/m/Y H:i', strtotime($w['created_at'])) ?></td>
+            <td><strong><?= number_format($w['amount'], 2) ?> <?= $w['currency'] ?></strong></td>
+            <td style="color:var(--danger)">-<?= number_format($w['fee'], 2) ?></td>
+            <td style="color:var(--success);font-weight:700"><?= number_format($w['net_amount'], 2) ?></td>
+            <td><?= getSellerPaymentIcon($w['pm_type'] ?? '') . ' ' . htmlspecialchars($w['pm_label'] ?? '—') ?></td>
+            <td><span class="badge <?= $statusColors[$w['status']] ?? 'badge-gray' ?>"><?= $w['status'] ?></span></td>
+            <td style="font-size:.8rem;color:var(--gray)"><?= htmlspecialchars($w['admin_note'] ?? '—') ?></td>
+          </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+    <?php endif; ?>
+
+    <!-- ── Istorik Tranzaksyon ── -->
+    <?php if ($transactions): ?>
+    <div class="table-card" style="margin-top:20px;border-radius:14px">
+      <div class="table-header"><h3>📈 Istorik Tranzaksyon</h3></div>
+      <table>
+        <thead><tr><th>Dat</th><th>Tip</th><th>Montant</th><th>Deskripsyon</th><th>Estati</th></tr></thead>
+        <tbody>
+          <?php foreach ($transactions as $t): ?>
+          <tr>
+            <td><?= date('d/m/Y H:i', strtotime($t['created_at'])) ?></td>
+            <td><?= $t['type'] ?></td>
+            <td style="color:<?= $t['type']==='CREDIT'?'var(--success)':'var(--danger)' ?>;font-weight:700">
+              <?= $t['type']==='CREDIT'?'+':'-' ?><?= number_format($t['amount'], 2) ?> <?= $t['currency'] ?>
+            </td>
+            <td style="font-size:.85rem"><?= htmlspecialchars($t['description'] ?? '—') ?></td>
+            <td><span class="badge <?= $statusColors[$t['status']] ?? 'badge-gray' ?>"><?= $t['status'] ?></span></td>
+          </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+    <?php endif; ?>
+
+  </div>
+</div>
+
+<?php include __DIR__ . '/../../../frontend/components/footer.php'; ?>

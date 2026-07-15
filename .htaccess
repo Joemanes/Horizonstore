@@ -1,0 +1,88 @@
+# =============================================
+# HorizonStore — .htaccess Sekirite & SEO
+# =============================================
+
+Options -Indexes
+
+# ── HTTPS Redirect (aktive sa sou pwodiksyon) ──
+# RewriteEngine On
+# RewriteCond %{HTTPS} off
+# RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# ── URL Pwòp (SEO-friendly) ──
+RewriteEngine On
+
+# Pwodui: /p/slug-pwodui-id
+RewriteRule ^p/([a-z0-9-]+)-([a-f0-9-]{36})/?$ frontend/pages/product.php?id=$2 [L,QSA]
+
+# Boutik vandè: /boutik/nom-boutik-id
+RewriteRule ^boutik/([a-z0-9-]+)-([a-f0-9-]{36})/?$ seller/frontend/pages/store.php?id=$2 [L,QSA]
+
+# Kategori: /kategori/elektronik
+RewriteRule ^kategori/([a-z0-9-]+)/?$ frontend/pages/products.php?slug=$1 [L,QSA]
+
+# ── Entèt Sekirite ──
+<IfModule mod_headers.c>
+    # Bloke clickjacking
+    Header always set X-Frame-Options "SAMEORIGIN"
+    # Pwoteksyon XSS
+    Header always set X-XSS-Protection "1; mode=block"
+    # Evite MIME sniffing
+    Header always set X-Content-Type-Options "nosniff"
+    # Referrer policy
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    # HSTS (aktive sèlman si HTTPS aktif)
+    # Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+    # Retire entèt ki bay trop enfòmasyon
+    Header unset X-Powered-By
+    Header always unset X-Powered-By
+</IfModule>
+
+# ── Cache Imaj ak fichye statik ──
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType image/jpg     "access plus 1 month"
+    ExpiresByType image/jpeg    "access plus 1 month"
+    ExpiresByType image/png     "access plus 1 month"
+    ExpiresByType image/webp    "access plus 1 month"
+    ExpiresByType image/gif     "access plus 1 month"
+    ExpiresByType text/css      "access plus 1 week"
+    ExpiresByType application/javascript "access plus 1 week"
+    ExpiresByType application/x-font-woff2 "access plus 1 year"
+</IfModule>
+
+# ── Konpresyon Gzip ──
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/css text/javascript
+    AddOutputFilterByType DEFLATE application/javascript application/json
+    AddOutputFilterByType DEFLATE image/svg+xml
+</IfModule>
+
+# ── Bloke aksè dirèk nan dosye sensib ──
+<FilesMatch "\.(env|sql|log|sh|py|json)$">
+    Order Allow,Deny
+    Deny from all
+</FilesMatch>
+
+# Pèmèt sitemap.php
+<Files "sitemap.php">
+    Order Allow,Deny
+    Allow from all
+</Files>
+
+# ── Bloke bots move yo ──
+RewriteCond %{HTTP_USER_AGENT} (masscan|zgrab|nikto|sqlmap|nmap) [NC]
+RewriteRule .* - [F,L]
+
+# ── Rate limit sou page koneksyon (XAMPP pa sipòte, men pou Apache reyèl) ──
+# <IfModule mod_ratelimit.c>
+#     <Location /backend/auth/login.php>
+#         SetOutputFilter RATE_LIMIT
+#         SetEnv rate-limit 50
+#     </Location>
+# </IfModule>
+
+# Paj erè pèsonalize
+ErrorDocument 404 /horizonstore/frontend/pages/404.php
+ErrorDocument 403 /horizonstore/frontend/pages/403.php

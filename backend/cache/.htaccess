@@ -1,0 +1,3 @@
+# Anpeche aksè dirèk nan fichye cache
+Order Allow,Deny
+Deny from all
